@@ -1,11 +1,11 @@
-# Мініатюри для Cmdr 0.61.0
+# Thumbnails for Cmdr 0.61.0
 
-Патч додає перемикач **Thumbnails** до файлової панелі Cmdr. У цьому режимі панель показує сітку з мініатюрами зображень і звичайними значками для інших файлів. Сітка доступна для локальних файлів у повному режимі списку.
+This patch adds a **Thumbnails** toggle to the Cmdr file pane. In this mode, the pane displays a grid with image thumbnails and standard icons for other file types. The grid is available for local files in full list mode.
 
-Патч призначений для вихідного коду Cmdr 0.61.0 (`61612c0`). Для використання потрібна окрема збірка Cmdr. [Випуск Cmdr 0.61.0](https://github.com/getcmdr/cmdr/releases/tag/v0.61.0)
+The patch targets the Cmdr 0.61.0 source code (`61612c0`). To use it, you need to build Cmdr separately from source. [Cmdr 0.61.0 release](https://github.com/getcmdr/cmdr/releases/tag/v0.61.0)
 
-- [Apparoo Labs — сайт проєктів автора патча](https://apparoolabs.pages.dev/uk/)
-- [Cmdr — офіційний сайт файлового менеджера](https://getcmdr.com/)
+- [Apparoo Labs — projects by the patch author](https://apparoolabs.pages.dev/uk/)
+- [Cmdr — official file manager website](https://getcmdr.com/)
 
 ```sh
 git clone --branch v0.61.0 https://github.com/getcmdr/cmdr.git
@@ -16,6 +16,6 @@ pnpm install
 pnpm build
 ```
 
-Системні залежності для збірки описані в документації проєкту. Патч перевірено на чистих джерелах версії 0.61.0. Для інших версій потрібна окрема перевірка. [Документація Cmdr для розробників](https://github.com/getcmdr/cmdr/blob/v0.61.0/CONTRIBUTING.md)
+The project documentation lists the system dependencies needed to build Cmdr. The patch was verified against a clean checkout of version 0.61.0. Other versions require separate verification. [Cmdr contributor documentation](https://github.com/getcmdr/cmdr/blob/v0.61.0/CONTRIBUTING.md)
 
-Вихідний код Cmdr 0.61.0 поширюється під Business Source License 1.1. Копію ліцензії додано до пакета. [LICENSE](LICENSE)
+The Cmdr 0.61.0 source code is distributed under the Business Source License 1.1. A copy of the license is included in this repository. [LICENSE](LICENSE)
