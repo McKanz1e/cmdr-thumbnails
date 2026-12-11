@@ -2,6 +2,8 @@
 
 Cmdr Thumbnails adds an **image thumbnail grid** to [Cmdr](https://getcmdr.com/), the two-pane file manager for macOS. Use the **Thumbnails** toggle to spot photos and other images at a glance. The grid shows previews for images and standard file icons for other files.
 
+This patch is a project from **Apparoo Labs**, an independent studio building apps and utilities for Mac. [Browse the Apparoo Labs app catalog](https://apparoolabs.pages.dev/#products) for tools for typing, TV streaming, and download management.
+
 ## Compatibility
 
 - Verified against a clean checkout of [Cmdr 0.61.0](https://github.com/getcmdr/cmdr/releases/tag/v0.61.0), commit `61612c0`.
@@ -26,7 +28,6 @@ You can also [view or download the patch file](cmdr-v0.61.0-thumbnails.patch) se
 
 ## Project links
 
-- [Apparoo Labs — projects by the patch author](https://apparoolabs.pages.dev/uk/)
 - [Cmdr — official website and downloads](https://getcmdr.com/)
 
 ## License
