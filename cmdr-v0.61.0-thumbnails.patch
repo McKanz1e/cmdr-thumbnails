@@ -1,0 +1,536 @@
+diff --git a/apps/desktop/src/lib/file-explorer/pane/FilePane.svelte b/apps/desktop/src/lib/file-explorer/pane/FilePane.svelte
+index 08191be..6c9b2b6 100644
+--- a/apps/desktop/src/lib/file-explorer/pane/FilePane.svelte
++++ b/apps/desktop/src/lib/file-explorer/pane/FilePane.svelte
+@@ -2391,6 +2391,7 @@
+         {:else}
+             <FullList
+                 bind:this={fullListRef}
++                allowThumbnails={caps.kind === 'local'}
+                 loadingOverlay={showLoadingView ? listLoadingView : undefined}
+                 listingId={listingPresentation.listingId}
+                 getRowSequence={rowState.getSequence}
+diff --git a/apps/desktop/src/lib/file-explorer/pane/cursor-nav-keys.ts b/apps/desktop/src/lib/file-explorer/pane/cursor-nav-keys.ts
+index f2b723a..932243c 100644
+--- a/apps/desktop/src/lib/file-explorer/pane/cursor-nav-keys.ts
++++ b/apps/desktop/src/lib/file-explorer/pane/cursor-nav-keys.ts
+@@ -157,6 +157,17 @@ export function createCursorNavKeys(deps: CursorNavKeysDeps): CursorNavKeys {
+       return true
+     }
+ 
++    const columns = fullListRef?.getThumbnailColumns?.()
++    if (columns !== undefined) {
++      const step = thumbnailArrowStep(e.key, columns)
++      if (step === undefined) return false
++      claimKey(e)
++      const intendedIndex = cursorIndex + step
++      const newIndex = Math.max(0, Math.min(intendedIndex, effectiveTotalCount - 1))
++      applyNavigation({ newIndex, listRef: fullListRef, shiftKey: e.shiftKey, overflow: newIndex !== intendedIndex })
++      return true
++    }
++
+     // Handle arrow navigation. Overflow = the step was clamped at a boundary.
+     if (e.key === 'ArrowDown') {
+       claimKey(e)
+@@ -187,3 +198,18 @@ export function createCursorNavKeys(deps: CursorNavKeysDeps): CursorNavKeys {
+ 
+   return { applyNavigation, handleBriefModeKeys, handleFullModeKeys }
+ }
++
++function thumbnailArrowStep(key: string, columns: number): number | undefined {
++  switch (key) {
++    case 'ArrowLeft':
++      return -1
++    case 'ArrowRight':
++      return 1
++    case 'ArrowUp':
++      return -columns
++    case 'ArrowDown':
++      return columns
++    default:
++      return undefined
++  }
++}
+diff --git a/apps/desktop/src/lib/file-explorer/pane/types.ts b/apps/desktop/src/lib/file-explorer/pane/types.ts
+index c57cc69..498214e 100644
+--- a/apps/desktop/src/lib/file-explorer/pane/types.ts
++++ b/apps/desktop/src/lib/file-explorer/pane/types.ts
+@@ -400,6 +400,8 @@ export interface ListViewAPI {
+   refetchColumnWidths?(): void
+   /** FullList only */
+   getVisibleItemsCount?(): number
++  /** FullList's thumbnail layout. Undefined while displaying columns. */
++  getThumbnailColumns?(): number | undefined
+   /** Native drag auto-scroll: scrolls one animation frame when the pointer is in this list's edge band. */
+   autoScrollDuringDrag?(position: DragAutoScrollPointer, elapsedMs: number): DragAutoScrollFrameResult
+ }
+diff --git a/apps/desktop/src/lib/file-explorer/views/DETAILS.md b/apps/desktop/src/lib/file-explorer/views/DETAILS.md
+index 162aec2..519c07d 100644
+--- a/apps/desktop/src/lib/file-explorer/views/DETAILS.md
++++ b/apps/desktop/src/lib/file-explorer/views/DETAILS.md
+@@ -791,3 +791,11 @@ facts on `FileEntry.resticMeta` (`ResticSnapshotMeta`), on the dated rows and `l
+   `showExtensionInName` user still reaches it); Brief, with no Ext cell, puts it above the folder's size tooltip.
+ - **The row's accessible name says the host** right after the name, as "(Backed up from) testnas" (WCAG 2.5.3: the Ext
+   cell is visible text), and only while the Ext column shows.
++
++### Thumbnail layout
++
++Local panes can switch FullList between its columns and a thumbnail grid. Both layouts use the same
++listing cache, selection indices, option nodes, and file actions. The grid virtualizes whole tile
++rows and converts their range to the listing's item indices before fetching. A tile requests an
++existing image-preview token when it enters the viewport and releases the token when unmounted.
++Directories and entries without a usable image preview keep their file icon.
+diff --git a/apps/desktop/src/lib/file-explorer/views/FullList.scroll-clamp.svelte.test.ts b/apps/desktop/src/lib/file-explorer/views/FullList.scroll-clamp.svelte.test.ts
+index 8826257..111e001 100644
+--- a/apps/desktop/src/lib/file-explorer/views/FullList.scroll-clamp.svelte.test.ts
++++ b/apps/desktop/src/lib/file-explorer/views/FullList.scroll-clamp.svelte.test.ts
+@@ -82,3 +82,35 @@ describe('FullList when the browser clamps the scroll position', () => {
+     expect(list.rowNames()[0]).toBe('file-000.txt')
+   })
+ })
++
++describe('FullList thumbnail layout', () => {
++  it('virtualizes the grid and keeps the selected row when switching layouts', async () => {
++    const list = await mountFullList({
++      entries: ALL,
++      props: { allowThumbnails: true, cursorIndex: 3, selectedIndices: new Set([3]) },
++    })
++    const button = list.target.querySelector<HTMLButtonElement>('button.thumbnail-toggle')
++    if (!button) throw new Error('thumbnail toggle is missing')
++
++    button.click()
++    await list.settle(() => list.target.querySelector('.thumbnail-grid') !== null, 'the grid to render')
++    expect(button.getAttribute('aria-pressed')).toBe('true')
++    expect(list.target.querySelector('.thumbnail-grid')?.getAttribute('style')).toContain('repeat(6,')
++    const selected = list.target.querySelector('.thumbnail-grid .is-selected.is-under-cursor')
++    expect(selected?.getAttribute('data-filename')).toBe('file-003.txt')
++    expect(selected?.querySelector('.thumbnail-visual')).not.toBeNull()
++    expect(list.rowNames()).not.toContain('file-099.txt')
++
++    list.layout.scroll(SURFACE, 13 * 132)
++    await list.settle(() => list.rowNames().includes('file-078.txt'), 'the scrolled grid rows')
++    expect(list.rowNames()).not.toContain('file-000.txt')
++
++    button.click()
++    await list.settle(() => list.rowNames().includes('file-003.txt'), 'the selected row to render in the list')
++    expect(button.getAttribute('aria-pressed')).toBe('false')
++    expect(list.target.querySelector('.thumbnail-grid')).toBeNull()
++    expect(list.target.querySelector('.is-selected.is-under-cursor')?.getAttribute('data-filename')).toBe(
++      'file-003.txt',
++    )
++  })
++})
+diff --git a/apps/desktop/src/lib/file-explorer/views/FullList.svelte b/apps/desktop/src/lib/file-explorer/views/FullList.svelte
+index c56baf6..f94f102 100644
+--- a/apps/desktop/src/lib/file-explorer/views/FullList.svelte
++++ b/apps/desktop/src/lib/file-explorer/views/FullList.svelte
+@@ -20,6 +20,7 @@
+     } from '../drag/drag-auto-scroll'
+     import { startClickToRename, cancelClickToRename } from '../rename/rename-activation'
+     import FullListHeader from './FullListHeader.svelte'
++    import FileThumbnail from './FileThumbnail.svelte'
+     import EmptyFolderState from './EmptyFolderState.svelte'
+     import FileIcon from '../selection/FileIcon.svelte'
+     import TagDots from '../selection/TagDots.svelte'
+@@ -208,6 +209,7 @@
+         listLabel?: string
+         /** The cursor row just landed as the active descendant after focus or a navigation. */
+         onCursorRowLanded?: () => void
++        allowThumbnails?: boolean
+     }
+ 
+     const {
+@@ -256,6 +258,7 @@
+         loadingOverlay,
+         listLabel,
+         onCursorRowLanded,
++        allowThumbnails = false,
+     }: Props = $props()
+ 
+     // Unique per mounted list, so the two panes (and a search-results list) never render the same row id.
+@@ -302,7 +305,9 @@
+ 
+     // ==== Virtual scrolling constants ====
+     // Row height is reactive based on UI density setting
+-    const rowHeight = $derived(getRowHeight())
++    let showThumbnails = $state(false)
++    const thumbnailGrid = $derived(allowThumbnails && showThumbnails)
++    const rowHeight = $derived(thumbnailGrid ? 132 : getRowHeight())
+     // Buffer size is reactive based on settings
+     const bufferSize = $derived(getVirtualizationBufferRows())
+     // UI density for compact mode detection (uses reactive state from reactive-settings)
+@@ -428,6 +433,24 @@
+     let listClientWidth = $state(0)
+     let listOffsetWidth = $state(0)
+     const scrollbarWidth = $derived(Math.max(0, listOffsetWidth - listClientWidth))
++    const columns = $derived(thumbnailGrid ? Math.max(1, Math.floor((listClientWidth - 8) / 124)) : 1)
++
++    export function getThumbnailColumns(): number | undefined {
++        return thumbnailGrid ? columns : undefined
++    }
++
++    let previousGrid = false
++    let previousColumns = 1
++    $effect(() => {
++        // Re-window after a layout change even when the browser emits no scroll event.
++        if (previousGrid === thumbnailGrid && previousColumns === columns) return
++        previousGrid = thumbnailGrid
++        previousColumns = columns
++        untrack(() => {
++            scrollToIndex(cursorIndex)
++            fetchVisibleRange()
++        })
++    })
+ 
+     /**
+      * The widths the narrow-pane fit reads: `columnWidths` LATCHED so a scroll never
+@@ -490,16 +513,22 @@
+     const spacerScrollTop = $derived(Math.max(0, scrollTop - GUTTER_PX))
+ 
+     // ==== Virtual scrolling derived calculations ====
+-    const virtualWindow = $derived(
+-        calculateVirtualWindow({
++    const virtualWindow = $derived.by(() => {
++        const rows = calculateVirtualWindow({
+             direction: 'vertical',
+             itemSize: rowHeight,
+-            bufferSize,
++            bufferSize: thumbnailGrid ? 2 : bufferSize,
+             containerSize: rowAreaHeight,
+             scrollOffset: spacerScrollTop,
+-            totalItems: totalCount,
+-        }),
+-    )
++            totalItems: Math.ceil(totalCount / columns),
++        })
++        return {
++            startIndex: rows.startIndex * columns,
++            endIndex: Math.min(totalCount, rows.endIndex * columns),
++            totalSize: rows.totalSize,
++            offset: rows.offset,
++        }
++    })
+ 
+     // Shrink-wrapped column widths, measured strictly from the rows currently on
+     // screen so the name column keeps every spare pixel. Widths refresh smoothly
+@@ -737,7 +766,7 @@
+         // `getScrollToPosition` returns the spacer's required scroll offset in
+         // row-area coords; the container's scrollTop is that plus the gutter (see
+         // `spacerScrollTop` above).
+-        const spacerPos = getScrollToPosition(index, rowHeight, spacerScrollTop, rowAreaHeight)
++        const spacerPos = getScrollToPosition(Math.floor(index / columns), rowHeight, spacerScrollTop, rowAreaHeight)
+         if (spacerPos !== undefined) {
+             // Back to container coords. `0` stays `0` so scrolling to the first row shows
+             // the top gutter instead of scrolling past it.
+@@ -814,7 +843,7 @@
+ 
+     // Returns the number of visible items (for Page Up/Down navigation)
+     export function getVisibleItemsCount(): number {
+-        return getVisibleItemsCountUtil(rowAreaHeight, rowHeight)
++        return getVisibleItemsCountUtil(rowAreaHeight, rowHeight) * columns
+     }
+ 
+     // Re-fetch icons when the icon cache is cleared (settings or theme change)
+@@ -847,6 +876,19 @@
+          scrollbar's width itself via `scrollbarWidth` (see above) to keep its columns
+          over the rows'. ❌ Don't move it back inside to "simplify": that's what put
+          the scrollbar alongside the column labels. -->
++    {#if allowThumbnails}
++        <div class="layout-controls">
++            <button
++                type="button"
++                class="thumbnail-toggle"
++                aria-pressed={thumbnailGrid}
++                onclick={() => {
++                    showThumbnails = !showThumbnails
++                    focusList()
++                }}
++            >{tString('fileExplorer.list.thumbnailsToggle')}</button>
++        </div>
++    {/if}
+     <FullListHeader
+         {gridTemplate}
+         {isFocused}
+@@ -898,7 +940,12 @@
+         <!-- Spacer div provides accurate scrollbar for full list size -->
+         <div class="virtual-spacer" style="height: {virtualWindow.totalSize}px;">
+             <!-- Visible window positioned with translateY -->
+-            <div class="virtual-window" style="transform: translateY({virtualWindow.offset}px);">
++            <div
++                class="virtual-window"
++                class:thumbnail-grid={thumbnailGrid}
++                style:transform={`translateY(${String(virtualWindow.offset)}px)`}
++                style:grid-template-columns={thumbnailGrid ? `repeat(${String(columns)}, minmax(0, 1fr))` : undefined}
++            >
+                 {#each visibleFiles as { file, globalIndex } (file.path)}
+                     {@const imageIndexBadge = file.isDirectory
+                         ? getFolderCoverageBadge(folderCoverageMap[file.path], tString)
+@@ -960,12 +1007,13 @@
+                         class:is-selected={selectedIndices.has(globalIndex)}
+                         class:is-mark-run-start={markRun.isRunStart}
+                         class:is-mark-run-end={markRun.isRunEnd}
+-                        class:is-striped={stripedRows && globalIndex % 2 === 1}
++                        class:is-striped={!thumbnailGrid && stripedRows && globalIndex % 2 === 1}
+                         class:no-transition={skipTransition}
+                         class:is-restricted={fileIsRestricted}
+                         data-filename={file.name}
+                         data-drop-target-path={file.isDirectory ? file.path : undefined}
+-                        style="height: {rowHeight}px; grid-template-columns: {gridTemplate};"
++                        style:height={`${String(rowHeight)}px`}
++                        style:grid-template-columns={thumbnailGrid ? undefined : gridTemplate}
+                         onpointerdown={(e: PointerEvent) => {
+                             rowActivation.onPointerDown(e, globalIndex)
+                         }}
+@@ -985,12 +1033,23 @@
+                         }}
+                         role="option"
+                     >
+-                        <FileIcon
+-                            {file}
+-                            syncStatus={syncStatusMap[file.path]}
+-                            {imageIndexBadge}
+-                            dimmed={rowIsHiddenDimmed}
+-                        />
++                        {#snippet fileIcon()}
++                            <FileIcon
++                                {file}
++                                syncStatus={syncStatusMap[file.path]}
++                                {imageIndexBadge}
++                                dimmed={rowIsHiddenDimmed}
++                            />
++                        {/snippet}
++                        {#if thumbnailGrid}
++                            <div class="thumbnail-visual">
++                                {#key file.modifiedAt}
++                                    <FileThumbnail {file} fallback={fileIcon} />
++                                {/key}
++                            </div>
++                        {:else}
++                            {@render fileIcon()}
++                        {/if}
+                         {#if renameState?.active && shouldMountRenameEditor(renameState.target, { path: file.path })}
+                             <!-- The field itself is laid over this slot from beside the listbox. -->
+                             <div
+@@ -1005,7 +1064,7 @@
+                                     class="col-name-text"
+                                     class:is-hidden={rowIsHiddenDimmed}
+                                     use:useShortenMiddle={{
+-                                        text: getNameColumnText(file.name, nameKindOf(file), extInName),
++                                        text: getNameColumnText(file.name, nameKindOf(file), thumbnailGrid || extInName),
+                                         preferBreakAt: file.name.includes('/') ? '/' : '.',
+                                         startRatio: 0.7,
+                                         tooltipWhenTruncated: true,
+@@ -1020,7 +1079,7 @@
+                                     label={ARCHIVED_FILE_LABEL}
+                                     tooltip={ARCHIVED_FILE_TOOLTIP}
+                                 />{/if}{#if showTags}<TagDots tags={file.tags} />{/if}</span>
+-                            {#if gitColumnVisible}
++                            {#if !thumbnailGrid && gitColumnVisible}
+                                 <!-- The glyph draws from `data-glyph` (CSS `content`), not a text node: it's
+                                      an icon whose word is in the row's name, and a letter sitting between the
+                                      name and Ext cells would break the name's label-in-name match (WCAG 2.5.3). -->
+@@ -1032,7 +1091,7 @@
+                                     use:tooltip={gitStatus ? labelFor(gitStatus) : ''}
+                                 ></span>
+                             {/if}
+-                            {#if !extInName}
++                            {#if !thumbnailGrid && !extInName}
+                                 <span
+                                     class="col-ext"
+                                     class:is-hidden={rowIsHiddenDimmed}
+@@ -1044,6 +1103,7 @@
+                                 ></span>
+                             {/if}
+                         {/if}
++                        {#if !thumbnailGrid}
+                         <span
+                             class="col-size"
+                             aria-label={sizeOverride.tooltip ?? sizeOverride.override}
+@@ -1143,6 +1203,7 @@
+                                         >{:else}{seg.text}{/if}{/each}
+                             </span>
+                         {/if}
++                        {/if}
+                     </div>
+                 {/each}
+             </div>
+@@ -1196,6 +1257,58 @@
+         width: 100%;
+     }
+ 
++    .layout-controls {
++        display: flex;
++        justify-content: flex-end;
++        padding: var(--spacing-xs) var(--spacing-sm);
++        border-bottom: 1px solid var(--color-border);
++    }
++
++    .thumbnail-toggle {
++        appearance: none;
++        color: inherit;
++        font: inherit;
++        font-size: var(--font-size-sm);
++        border: 1px solid var(--color-border);
++        border-radius: var(--radius-sm);
++        background: transparent;
++        padding: var(--spacing-xxs) var(--spacing-sm);
++        cursor: pointer;
++    }
++
++    .thumbnail-toggle:hover,
++    .thumbnail-toggle[aria-pressed='true'] {
++        background: var(--color-tint-hover);
++    }
++
++    .thumbnail-grid {
++        display: grid;
++    }
++
++    .thumbnail-grid .file-entry {
++        grid-template: minmax(0, 1fr) auto / minmax(0, 1fr);
++        align-content: stretch;
++        gap: var(--spacing-xs);
++        padding: var(--spacing-sm);
++        transition: none;
++    }
++
++    .thumbnail-visual {
++        min-width: 0;
++        min-height: 0;
++        align-self: stretch;
++    }
++
++    .thumbnail-grid .col-name {
++        justify-content: center;
++    }
++
++    .thumbnail-grid .col-rename {
++        grid-column: 1;
++        grid-row: 2;
++        min-height: 1.5em;
++    }
++
+     .row-area {
+         position: relative;
+         display: flex;
+diff --git a/apps/desktop/src/lib/intl/keys.gen.ts b/apps/desktop/src/lib/intl/keys.gen.ts
+index a250120..47a9ee8 100644
+--- a/apps/desktop/src/lib/intl/keys.gen.ts
++++ b/apps/desktop/src/lib/intl/keys.gen.ts
+@@ -2116,6 +2116,7 @@ export type MessageKey =
+   | 'fileExplorer.list.rowKind.symlink'
+   | 'fileExplorer.list.rowModified'
+   | 'fileExplorer.list.sortColumnsAriaLabel'
++  | 'fileExplorer.list.thumbnailsToggle'
+   | 'fileExplorer.listingStalled.detail'
+   | 'fileExplorer.listingStalled.detailDrive'
+   | 'fileExplorer.listingStalled.detailServer'
+diff --git a/apps/desktop/src/lib/intl/messages/en/fileExplorer.json b/apps/desktop/src/lib/intl/messages/en/fileExplorer.json
+index 998c5b6..ed469f1 100644
+--- a/apps/desktop/src/lib/intl/messages/en/fileExplorer.json
++++ b/apps/desktop/src/lib/intl/messages/en/fileExplorer.json
+@@ -1771,6 +1771,10 @@
+   "@fileExplorer.list.fileListAriaLabel": {
+     "description": "Accessibility label for the scrollable list of files."
+   },
++  "fileExplorer.list.thumbnailsToggle": "Thumbnails",
++  "@fileExplorer.list.thumbnailsToggle": {
++    "description": "Toggle button above the active file pane. When pressed, that pane shows its items as a grid of image previews and file icons."
++  },
+   "fileExplorer.list.sortColumnsAriaLabel": "Sort columns",
+   "@fileExplorer.list.sortColumnsAriaLabel": {
+     "description": "Accessibility label for the row of sortable column headers above the file list, in both the Brief and the Full list view.",
+diff --git a/apps/desktop/src/lib/file-explorer/views/FileThumbnail.svelte b/apps/desktop/src/lib/file-explorer/views/FileThumbnail.svelte
+new file mode 100644
+index 0000000..1639b91
+--- /dev/null
++++ b/apps/desktop/src/lib/file-explorer/views/FileThumbnail.svelte
+@@ -0,0 +1,88 @@
++<script lang="ts">
++    import type { Snippet } from 'svelte'
++    import { mediaIndexDropThumbnailTokens, mediaIndexThumbnailToken } from '#lib/tauri-commands/media-index.js'
++    import { mediaUrl } from '../../../routes/viewer/media-view'
++    import type { FileEntry } from '../types'
++
++    const { file, fallback }: { file: FileEntry; fallback: Snippet } = $props()
++    const eligibleImage = /\.(?:avif|bmp|gif|heic|heif|ico|jpe?g|png|svg|tiff?|webp)$/i
++    let src = $state<string>()
++    let loaded = $state(false)
++
++    function observe(node: HTMLElement, path: string | undefined) {
++        let observer: IntersectionObserver | undefined
++        let token: string | null = null
++        let disposed = false
++        src = undefined
++        loaded = false
++
++        function drop(value: string) {
++            void mediaIndexDropThumbnailTokens([value]).catch(() => {})
++        }
++
++        if (path !== undefined && typeof IntersectionObserver !== 'undefined') {
++            observer = new IntersectionObserver(([entry]) => {
++                if (!entry?.isIntersecting) return
++                observer?.disconnect()
++                void mediaIndexThumbnailToken(path).then((value) => {
++                    if (value === null) return
++                    if (disposed) {
++                        drop(value)
++                        return
++                    }
++                    token = value
++                    src = mediaUrl(value)
++                }).catch(() => {})
++            })
++            observer.observe(node)
++        }
++
++        return {
++            destroy() {
++                disposed = true
++                observer?.disconnect()
++                if (token !== null) drop(token)
++            },
++        }
++    }
++</script>
++
++<div
++    class="preview"
++    use:observe={!file.isDirectory && !file.isSymlink && (file.size ?? 0) > 0 && eligibleImage.test(file.name)
++        ? file.path
++        : undefined}
++>
++    {#if !loaded}
++        <span class="fallback">{@render fallback()}</span>
++    {/if}
++    {#if src}
++        <img {src} alt="" class:loaded draggable="false" decoding="async" onload={() => { loaded = true }} />
++    {/if}
++</div>
++
++<style>
++    .preview {
++        position: relative;
++        width: 100%;
++        height: 100%;
++        display: grid;
++        place-items: center;
++    }
++
++    .fallback {
++        transform: scale(1.75);
++    }
++
++    img {
++        position: absolute;
++        width: 100%;
++        height: 100%;
++        object-fit: contain;
++        visibility: hidden;
++    }
++
++    img.loaded {
++        visibility: visible;
++    }
++</style>
